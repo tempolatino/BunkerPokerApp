@@ -3,8 +3,9 @@
 <title>Poker Bunker Manager</title>
 <link rel="manifest" href="manifest.json"><meta name="theme-color" content="#111111"><link rel="icon" href="icon-192.png">
 <style>
-:root{--bg:#111;--fg:#f3f3f3;--ac:#e5b80b;--card:#1d1d1d;--red:#e5484d}
+:root{--bg:#111;--fg:#f3f3f3;--ac:#e5b80b;--card:rgba(29,29,29,.84);--red:#e5484d}
 *{box-sizing:border-box}
+body::before{content:"";position:fixed;inset:0;background:url(logo-bg.jpg) center/cover no-repeat;opacity:.14;z-index:-1;pointer-events:none}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;padding:env(safe-area-inset-top) 10px 60px}
 button,input,select{font:inherit;padding:10px;border-radius:8px;border:1px solid #444;background:#2a2a2a;color:var(--fg)}
 button.p{background:var(--ac);color:#000;border:0;font-weight:700}
@@ -66,10 +67,11 @@ setInterval(tick,250);
 
 // ===== Cálculo de pozo, reparto y posiciones =====
 function calc(){
- const ch=p=>p.out?0:(+S.chips[p.id]||0);
- const ct=S.players.reduce((a,p)=>a+ch(p),0);
  const nR=S.players.reduce((a,p)=>a+p.rb,0);
  const tot=300*(S.players.length+nR), pozo=Math.max(0,tot-300), th=10000*(S.players.length+nR);
+ const act=S.players.filter(p=>!p.out).length;
+ const ch=p=>p.out?0:(act===1&&!S.chips[p.id]?th:(+S.chips[p.id]||0)); // un solo jugador en pie = todas las fichas
+ const ct=S.players.reduce((a,p)=>a+ch(p),0);
  const g=+S.g, u=pozo/g;
  const rows=S.players.map(p=>{const x=ct?ch(p)/ct*u:0;return{p,c:ch(p),real:x*g,fl:Math.floor(x),rm:x-Math.floor(x),sug:0}});
  // Redondeo "Sugerido": mayor residuo, así los sugeridos suman EXACTO el pozo
@@ -84,6 +86,7 @@ const acc=()=>{const m={};S.hist.forEach(h=>h.rows.forEach(r=>{const a=m[r.n]=m[
 const wa=h=>`🃏 *Poker Bunker* — ${h.d}\nMesa(s): ${h.ms||'-'} · Jugadores: ${h.rows.length}\nRecaudado: ${mxr(h.tot)}\nGran Final: $300 (resguarda: ${h.resp})\nPozo repartible: ${mxr(h.pozo)}\n\n💰 *Pagos*\n`+h.rows.filter(r=>r.sug>0).map(r=>`${r.n}: ${mxr(r.sug)} (real ${mxr(r.real)}) · ${r.c} fichas`).join('\n')+`\n\n🏆 *Top 5 de la noche*\n`+h.rows.filter(r=>r.pts).map(r=>`${r.pos}. ${r.n} +${r.pts}`).join('\n')+`\n\n📊 *Acumulado*\n`+acc().slice(0,10).map((a,i)=>`${i+1}. ${a[0]} ${a[1]} pts`).join('\n');
 
 // ===== Acciones =====
+function newGame(){Object.assign(S,{players:[],outN:0,nid:1,li:0,st:'idle',rem:L[0][0]*6e4,rf:null,rcA:false,chips:{},resp:''})}
 const A={
  tab(t){T=t;render()},
  start(){if(!ed()||S.st==='done')return;aud();S.st='run';S.endAt=Date.now()+S.rem;wl();save();render()},
@@ -93,7 +96,7 @@ const A={
  rfT(){if(!ed())return;S.rf=!rcOpen();save();render()},
  mesa(m){S.mesa=m;save();render()},
  add(){if(!ed())return;const n=$('#nm').value.trim();if(!n)return;S.players.push({id:S.nid++,n,m:S.mesa,rb:0,out:0,oo:0});save();render()},
- rb(id){if(!ed())return;const p=pl(id);if(!rcOpen())return alert('Recompras cerradas');if(p.rb>=2)return alert('Máximo 2 rebuys');p.rb++;save();render()},
+ rb(id){if(!ed())return;const p=pl(id);if(!rcOpen())return alert('Recompras cerradas');if(p.rb>=2)return alert('Máximo 2 recompras');p.rb++;save();render()},
  out(id){if(!ed())return;const p=pl(id);if(p.rb<2&&rcOpen()&&confirm('¿'+p.n+' recompra $300?')){p.rb++}else{p.out=1;p.oo=++S.outN}save();render()},
  undo(id){if(!ed())return;const p=pl(id);p.out=0;p.oo=0;save();render()},
  mv(id){if(!ed())return;const p=pl(id);p.m=p.m===1?2:1;save();render()},
@@ -106,7 +109,8 @@ const A={
  cph(i){const t=wa(S.hist[i]);navigator.clipboard.writeText(t).then(()=>alert('Resumen copiado'),()=>prompt('Copia el resumen:',t))},
  close(){if(!ed())return;const c=calc();if(!S.resp.trim())return alert('Falta el responsable de resguardar los $300');if(!c.ct)return alert('Captura las fichas finales');
   if(!confirm('¿Cerrar la jugada y guardarla en el historial?'))return;
-  S.hist.push(cur());Object.assign(S,{players:[],outN:0,li:0,st:'idle',rem:L[0][0]*6e4,rf:null,rcA:false,chips:{},resp:''});T='hi';save();render()},
+  S.hist.push(cur());newGame();T='fin';save();render()},
+ reset(){if(!ed())return;if(!confirm('¿Reiniciar la jugada SIN guardarla?'))return;if(prompt('PIN para reiniciar')!==S.pin)return alert('PIN incorrecto');newGame();T='clk';save();render()},
  lock(){if(S.locked){const p=prompt('PIN para editar');if(p!==S.pin)return alert('PIN incorrecto');S.locked=false}else S.locked=true;save();render()},
  pin(){if(!ed())return;const p=prompt('Nuevo PIN (4 dígitos)');if(/^\d{4}$/.test(p||'')){S.pin=p;save();alert('PIN cambiado')}},
  hide(){S.hide=!S.hide;save();render()},
@@ -115,7 +119,7 @@ const A={
 
 // ===== Vistas =====
 const sum=()=>{const n=S.players.length,R=S.players.reduce((a,p)=>a+p.rb,0),act=S.players.filter(p=>!p.out).length;
- return`<div class=card>Jugadores ${n} (activos ${act}) · Entradas ${n} · Rebuys ${R}<br>Total recaudado <b>${mx(300*(n+R))}</b> · Fichas en juego <b>${10000*(n+R)}</b></div>`};
+ return`<div class=card style="text-align:center"><div style="font-size:7vw;font-weight:800">${n} entradas · ${R} recompras</div>Activos ${act} · Total recaudado <b>${mx(300*(n+R))}</b> · Fichas en juego <b>${10000*(n+R)}</b></div>`};
 function vClk(){const l=L[S.li],t0=off(S.li),nx=L[S.li+1];
  return`<div class=card><div style="text-align:center;opacity:.7">${l[4]?'DESCANSO':'Nivel '+(S.li<5?S.li+1:S.li)} · ${hh(t0)}–${hh(t0+l[0])}${S.st==='done'?' · FIN':''}</div>
  <div class=big id=clk>${fmt(remMs())}</div>
@@ -125,24 +129,30 @@ function vClk(){const l=L[S.li],t0=off(S.li),nx=L[S.li+1];
  <div class=row><button onclick=A.go(-1)>⏮ Nivel</button><button onclick=A.go(1)>Nivel ⏭</button><button onclick=A.adj(-1)>−1 min</button><button onclick=A.adj(1)>+1 min</button></div>
  <div class=card>Recompras: <b>${rcOpen()?'ABIERTAS':'CERRADAS'}</b> (cierran 11:00 pm del programa) <div class=row><button onclick=A.rfT()>Cambiar manualmente</button></div></div>${sum()}`}
 function vPl(){const ps=S.players.filter(p=>p.m===S.mesa),names=[...new Set(S.hist.flatMap(h=>h.rows.map(r=>r.n)))];
- return`<div class=row><button class="${S.mesa===1?'p':''}" onclick=A.mesa(1)>Mesa 1</button><button class="${S.mesa===2?'p':''}" onclick=A.mesa(2)>Mesa 2</button></div>
+ return sum()+`<div class=row><button class="${S.mesa===1?'p':''}" onclick=A.mesa(1)>Mesa 1</button><button class="${S.mesa===2?'p':''}" onclick=A.mesa(2)>Mesa 2</button></div>
  <div class=row><input id=nm placeholder="Nombre del jugador" list=dl><button class=p style="flex:0" onclick=A.add()>＋</button></div>
  <datalist id=dl>${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>`+
- ps.map(p=>`<div class="card ${p.out?'out':''}"><b>${esc(p.n)}</b> ${p.out?'· salió #'+p.oo:''} · rebuys ${p.rb}/2
- <div class=row>${p.out?`<button onclick=A.undo(${p.id})>↩ Deshacer</button>`:`<button onclick=A.rb(${p.id})>＋Rebuy</button><button class=r onclick=A.out(${p.id})>Salió</button>`}<button onclick=A.mv(${p.id})>↔ Mesa</button><button onclick=A.ren(${p.id})>✎</button><button onclick=A.del(${p.id})>🗑</button></div></div>`).join('')+sum()}
+ ps.map(p=>`<div class="card ${p.out?'out':''}"><b>${S.players.indexOf(p)+1}. ${esc(p.n)}</b> ${p.out?'· salió #'+p.oo:''} · recompras ${p.rb}/2 · Lleva ${mx(300*(1+p.rb))}
+ <div class=row>${p.out?`<button onclick=A.undo(${p.id})>↩ Deshacer</button>`:`<button onclick=A.rb(${p.id})>＋Recompra</button><button class=r onclick=A.out(${p.id})>Salió</button>`}<button onclick=A.mv(${p.id})>↔ Mesa</button><button onclick=A.ren(${p.id})>✎</button><button onclick=A.del(${p.id})>🗑</button></div></div>`).join('')}
 function vCl(){if(S.players.length<2)return'<div class=card>Agrega jugadores primero.</div>';const c=calc();
  return`<div class=card>Recaudado <b>${mx(c.tot)}</b> − $300 Gran Final = Pozo <b>${mx(c.pozo)}</b></div>
  <div class=row><input placeholder="Responsable de los $300 (obligatorio)" value="${esc(S.resp)}" onchange="A.resp(this.value)"><select onchange="A.g(this.value)">${[10,50,100].map(g=>`<option value=${g} ${S.g==g?'selected':''}>Redondeo $${g}</option>`).join('')}</select></div>
  <table><tr><th>Jugador<th>Fichas<th>Real<th>Sug.<th>Pts</tr>`+
- c.rows.map((r,i)=>`<tr class="${r.p.out?'out':''}"><td>${i+1}. ${esc(r.p.n)}<td>${r.p.out?'0':`<input type=number inputmode=numeric style="width:90px;padding:4px" value="${S.chips[r.p.id]||''}" onchange="A.chip(${r.p.id},this.value)">`}<td>${mx(r.real)}<td><b>${mx(r.sug)}</b><td>${PTS[i]||''}</tr>`).join('')+
+ c.rows.map((r,i)=>`<tr class="${r.p.out?'out':''}"><td>${i+1}. ${esc(r.p.n)}<td>${r.p.out?'0':`<input type=number inputmode=numeric style="width:90px;padding:4px" value="${S.chips[r.p.id]||''}" placeholder="${r.c||''}" onchange="A.chip(${r.p.id},this.value)">`}<td>${mx(r.real)}<td><b>${mx(r.sug)}</b><td>${PTS[i]||''}</tr>`).join('')+
  `<tr><th>Total<th>${c.ct}<th>${mx(c.rows.reduce((a,r)=>a+r.real,0))}<th>${mx(c.rows.reduce((a,r)=>a+r.sug,0))}<th></tr></table>
  ${c.ct&&c.ct!==c.th?`<div class=card style="color:#ff8">⚠ Fichas capturadas ${c.ct} vs teóricas ${c.th} (dif ${c.ct-c.th}). Se reparte con lo capturado.</div>`:''}
  <div class=row><button onclick=A.copy()>📋 Resumen WhatsApp</button><button class=p onclick=A.close()>Cerrar jugada</button></div>`}
 function vHi(){const a=acc();
  return`<div class=card><b>Acumulado Top 5</b><table>${a.map((x,i)=>`<tr><td>${i+1}. ${esc(x[0])}<td>${x[1]} pts<td>${x[2]} jug.</tr>`).join('')||'<tr><td>Sin jugadas</tr>'}</table></div>`+
- S.hist.map((h,i)=>`<div class=card>${h.d} · ${mx(h.tot)} · ${h.rows.length} jugadores<div class=row><button onclick=A.cph(${i})>📋 WhatsApp</button></div></div>`).reverse().join('')+
- `<div class=card><b>Ajustes</b><div class=row><button onclick=A.hide()>${S.hide?'Mostrar':'Ocultar'} dinero (modo discreto)</button><button onclick=A.pin()>Cambiar PIN</button></div><div class=row><button onclick=A.bk()>Copiar respaldo</button><button onclick=A.rs()>Restaurar respaldo</button></div></div>`}
-function render(){const V={clk:vClk,pl:vPl,cl:vCl,hi:vHi};
+ S.hist.map((h,i)=>`<div class=card>🏆 <b>${esc(h.rows[0].n)}</b> · ${h.d} · ${mx(h.tot)} · ${h.rows.length} jugadores<div class=row><button onclick=A.cph(${i})>📋 WhatsApp</button></div></div>`).reverse().join('')+
+ `<div class=card><b>Ajustes</b><div class=row><button onclick=A.hide()>${S.hide?'Mostrar':'Ocultar'} dinero (modo discreto)</button><button onclick=A.pin()>Cambiar PIN</button></div><div class=row><button class=r onclick=A.reset()>Reiniciar jugada sin guardar</button></div><div class=row><button onclick=A.bk()>Copiar respaldo</button><button onclick=A.rs()>Restaurar respaldo</button></div></div>`}
+function vFin(){const h=S.hist[S.hist.length-1];if(!h)return'<div class=card>Sin jugadas.</div>';const w=h.rows[0];
+ return`<div class=card style="text-align:center"><div style="font-size:9vw;font-weight:800">🏆 JUGADA TERMINADA</div><div style="opacity:.7">${h.d} · Mesa(s) ${h.ms||'-'}</div>
+ <div style="font-size:12vw;font-weight:800;color:var(--ac);margin:10px 0">${esc(w.n)}</div><div>Ganador · se lleva <b>${mx(w.sug)}</b></div></div>
+ <div class=card><table>${h.rows.slice(0,5).map(r=>`<tr><td>${r.pos}. ${esc(r.n)}<td>${mx(r.sug)}<td>+${r.pts} pts</tr>`).join('')}</table>
+ <div style="margin-top:8px">Recaudado ${mx(h.tot)} · Gran Final $300 (${esc(h.resp)}) · Pozo ${mx(h.pozo)}</div></div>
+ <div class=row><button onclick=A.cph(${S.hist.length-1})>📋 Resumen WhatsApp</button><button class=p onclick=A.tab('pl')>Nueva jugada</button></div>`}
+function render(){const V={clk:vClk,pl:vPl,cl:vCl,hi:vHi,fin:vFin};
  $('#app').innerHTML=`<div class=tabs>${[['clk','⏱ Reloj'],['pl','👥 Jugadores'],['cl','💰 Cierre'],['hi','📈 Más']].map(t=>`<button class="${T===t[0]?'on':''}" onclick="A.tab('${t[0]}')">${t[1]}</button>`).join('')}<button style="flex:0" onclick=A.lock()>${S.locked?'🔒':'🔓'}</button></div>${S.locked?'<div class=card>🔒 SOLO LECTURA (toca el candado e ingresa el PIN para editar)</div>':''}`+V[T]()}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 render();wl();tick();
