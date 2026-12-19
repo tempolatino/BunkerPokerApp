@@ -1,0 +1,149 @@
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Poker Bunker Manager</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#111111"><link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#111;--fg:#f3f3f3;--ac:#e5b80b;--card:#1d1d1d;--red:#e5484d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;padding:env(safe-area-inset-top) 10px 60px}
+button,input,select{font:inherit;padding:10px;border-radius:8px;border:1px solid #444;background:#2a2a2a;color:var(--fg)}
+button.p{background:var(--ac);color:#000;border:0;font-weight:700}
+button.r{background:var(--red);border:0}
+.card{background:var(--card);border-radius:12px;padding:12px;margin:8px 0}
+.tabs{display:flex;gap:6px;position:sticky;top:0;background:var(--bg);padding:8px 0;z-index:2}
+.tabs button{flex:1;padding:8px 2px;font-size:13px}.tabs .on{background:var(--ac);color:#000}
+.big{font-size:22vw;font-weight:800;text-align:center;line-height:1;font-variant-numeric:tabular-nums}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}.row>*{flex:1}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:4px;text-align:right;border-bottom:1px solid #333}td:first-child,th:first-child{text-align:left}
+.out{opacity:.45}
+.flash{animation:fl .5s steps(2) 10}@keyframes fl{50%{background:#fff;filter:invert(1)}}
+#ov{position:fixed;inset:0;background:#c00;color:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-size:9vw;font-weight:800;padding:20px;z-index:9}
+</style></head><body>
+<div id="app"></div><div id="ov" onclick="this.style.display='none'"></div>
+<script>
+// ===== Poker Bunker Manager: un solo archivo, sin servidor =====
+// Niveles: [minutos, SB, BB, Ante, esDescanso]
+const L=[[30,50,100,0],[30,100,200,0],[30,300,600,0],[30,400,800,0],[30,500,1000,0],[30,0,0,0,1],[15,500,1000,0],[30,600,1200,0],[30,600,1200,0],[20,1000,2000,2000],[20,1500,3000,3000],[20,2000,4000,4000]];
+const PTS=[18,12,6,3,1], CORTE_RECOMPRA=240; // minutos del programa = 11:00 pm nominal
+const D=()=>({players:[],mesa:1,nid:1,outN:0,li:0,st:'idle',endAt:0,rem:L[0][0]*6e4,rf:null,pin:'1985',locked:false,hide:false,hist:[],resp:'',g:10,chips:{},rcA:false});
+let S=Object.assign(D(),JSON.parse(localStorage.getItem('pbm')||'{}')),T='clk',AC,OT;
+const save=()=>{try{localStorage.setItem('pbm',JSON.stringify(S))}catch(e){}};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const mxr=v=>'$'+(+v).toLocaleString('es-MX',{maximumFractionDigits:2});
+const mx=v=>S.hide?'$•••':mxr(v);
+const fmt=ms=>{ms=Math.max(0,Math.ceil(ms/1000));return String(ms/60|0).padStart(2,'0')+':'+String(ms%60).padStart(2,'0')};
+const off=i=>L.slice(0,i).reduce((a,l)=>a+l[0],0);
+const hh=m=>{m+=1140;const h=(m/60|0)%24;return((h%12)||12)+':'+String(m%60).padStart(2,'0')+(h>=12?'p':'a')};
+const blk=l=>`SB ${l[1]} / BB ${l[2]} / Ante ${l[3]}`;
+const remMs=()=>S.st==='run'?S.endAt-Date.now():S.rem;
+// Posición en el programa = minutos de niveles previos + minutos ya corridos del nivel actual (las pausas no avanzan)
+const pos=()=>off(S.li)+(L[S.li][0]*6e4-remMs())/6e4;
+const rcOpen=()=>S.rf!==null?S.rf:pos()<CORTE_RECOMPRA;
+const pl=id=>S.players.find(p=>p.id===id);
+const ed=()=>{if(S.locked){alert('🔒 Solo lectura. Desbloquea con el PIN.');return false}return true};
+
+// ===== Alertas: audio, vibración, destello, overlay =====
+function aud(){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();AC.resume()}catch(e){}}
+function beep(){try{aud();[0,.3,.6].forEach(t=>{const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=880;g.gain.value=.5;o.connect(g);g.connect(AC.destination);o.start(AC.currentTime+t);o.stop(AC.currentTime+t+.2)})}catch(e){}}
+async function wl(){try{if(S.st==='run'&&navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wl()});
+function alertLv(msg,sub){beep();try{navigator.vibrate&&navigator.vibrate([500,200,500,200,500])}catch(e){}
+ document.body.classList.add('flash');setTimeout(()=>document.body.classList.remove('flash'),5000);
+ const o=$('#ov');o.innerHTML=msg+(sub?`<div style="font-size:7vw;margin-top:20px">${sub}</div>`:'');o.style.display='flex';clearTimeout(OT);OT=setTimeout(()=>o.style.display='none',8000)}
+function lvMsg(i){const l=L[i];if(i===5)return['¡DESCANSO!','30 minutos'];if(i===8)return['¡ÚLTIMA OPORTUNIDAD DE RECOMPRA!',blk(l)];if(i===9)return['¡MODO TURBO!',blk(l)];return['¡TIEMPO! ¡SUBEN BLINDS!',blk(l)]}
+
+// ===== Reloj (máquina de estados: idle -> run <-> pause -> done), calculado con timestamps =====
+function tick(){
+ if(S.st==='run'){let r=S.endAt-Date.now();
+  while(r<=0&&S.st==='run'){
+   if(S.li>=L.length-1){S.st='done';S.rem=0;alertLv('¡FIN DEL TORNEO!');save();render();break}
+   S.li++;S.endAt+=L[S.li][0]*6e4;r=S.endAt-Date.now();const m=lvMsg(S.li);alertLv(m[0],m[1]);save();render()}
+  if(S.st==='run'&&!S.rcA&&pos()>=CORTE_RECOMPRA){S.rcA=true;alertLv('¡RECOMPRAS CERRADAS!');save();render()}}
+ const c=$('#clk');if(c)c.textContent=fmt(remMs())}
+setInterval(tick,250);
+
+// ===== Cálculo de pozo, reparto y posiciones =====
+function calc(){
+ const ch=p=>p.out?0:(+S.chips[p.id]||0);
+ const ct=S.players.reduce((a,p)=>a+ch(p),0);
+ const nR=S.players.reduce((a,p)=>a+p.rb,0);
+ const tot=300*(S.players.length+nR), pozo=Math.max(0,tot-300), th=10000*(S.players.length+nR);
+ const g=+S.g, u=pozo/g;
+ const rows=S.players.map(p=>{const x=ct?ch(p)/ct*u:0;return{p,c:ch(p),real:x*g,fl:Math.floor(x),rm:x-Math.floor(x),sug:0}});
+ // Redondeo "Sugerido": mayor residuo, así los sugeridos suman EXACTO el pozo
+ let left=Math.round(u)-rows.reduce((a,r)=>a+r.fl,0);
+ if(ct)rows.filter(r=>r.c>0).sort((a,b)=>b.rm-a.rm).slice(0,Math.max(0,left)).forEach(r=>r.fl++);
+ rows.forEach(r=>r.sug=r.fl*g);
+ // Posiciones: activos por fichas; luego eliminados en orden inverso a su salida
+ rows.sort((a,b)=>(a.p.out-b.p.out)||(a.p.out?b.p.oo-a.p.oo:b.c-a.c));
+ return{rows,ct,tot,pozo,th}}
+function cur(){const c=calc();return{d:new Date().toLocaleDateString('es-MX'),ms:[...new Set(S.players.map(p=>p.m))].sort().join(' y '),tot:c.tot,pozo:c.pozo,resp:S.resp||'(falta)',rows:c.rows.map((r,i)=>({n:r.p.n,c:r.c,real:r.real,sug:r.sug,pos:i+1,pts:PTS[i]||0}))}}
+const acc=()=>{const m={};S.hist.forEach(h=>h.rows.forEach(r=>{const a=m[r.n]=m[r.n]||[r.n,0,0];a[1]+=r.pts;a[2]++}));return Object.values(m).sort((a,b)=>b[1]-a[1])};
+const wa=h=>`🃏 *Poker Bunker* — ${h.d}\nMesa(s): ${h.ms||'-'} · Jugadores: ${h.rows.length}\nRecaudado: ${mxr(h.tot)}\nGran Final: $300 (resguarda: ${h.resp})\nPozo repartible: ${mxr(h.pozo)}\n\n💰 *Pagos*\n`+h.rows.filter(r=>r.sug>0).map(r=>`${r.n}: ${mxr(r.sug)} (real ${mxr(r.real)}) · ${r.c} fichas`).join('\n')+`\n\n🏆 *Top 5 de la noche*\n`+h.rows.filter(r=>r.pts).map(r=>`${r.pos}. ${r.n} +${r.pts}`).join('\n')+`\n\n📊 *Acumulado*\n`+acc().slice(0,10).map((a,i)=>`${i+1}. ${a[0]} ${a[1]} pts`).join('\n');
+
+// ===== Acciones =====
+const A={
+ tab(t){T=t;render()},
+ start(){if(!ed()||S.st==='done')return;aud();S.st='run';S.endAt=Date.now()+S.rem;wl();save();render()},
+ pause(){if(!ed())return;S.rem=S.endAt-Date.now();S.st='pause';save();render()},
+ go(d){if(!ed())return;const n=S.li+d;if(n<0||n>=L.length)return;S.li=n;S.rem=L[n][0]*6e4;if(S.st==='run')S.endAt=Date.now()+S.rem;if(S.st==='done')S.st='pause';save();render()},
+ adj(m){if(!ed())return;if(S.st==='run')S.endAt+=m*6e4;else S.rem=Math.max(0,S.rem+m*6e4);save();render()},
+ rfT(){if(!ed())return;S.rf=!rcOpen();save();render()},
+ mesa(m){S.mesa=m;save();render()},
+ add(){if(!ed())return;const n=$('#nm').value.trim();if(!n)return;S.players.push({id:S.nid++,n,m:S.mesa,rb:0,out:0,oo:0});save();render()},
+ rb(id){if(!ed())return;const p=pl(id);if(!rcOpen())return alert('Recompras cerradas');if(p.rb>=2)return alert('Máximo 2 rebuys');p.rb++;save();render()},
+ out(id){if(!ed())return;const p=pl(id);if(p.rb<2&&rcOpen()&&confirm('¿'+p.n+' recompra $300?')){p.rb++}else{p.out=1;p.oo=++S.outN}save();render()},
+ undo(id){if(!ed())return;const p=pl(id);p.out=0;p.oo=0;save();render()},
+ mv(id){if(!ed())return;const p=pl(id);p.m=p.m===1?2:1;save();render()},
+ ren(id){if(!ed())return;const p=pl(id),n=prompt('Nombre',p.n);if(n&&n.trim()){p.n=n.trim();save();render()}},
+ del(id){if(!ed())return;if(confirm('¿Borrar jugador?')){S.players=S.players.filter(p=>p.id!==id);save();render()}},
+ chip(id,v){if(!ed())return;S.chips[id]=v;save();render()},
+ resp(v){if(!ed())return;S.resp=v;save()},
+ g(v){if(!ed())return;S.g=+v;save();render()},
+ copy(){const t=wa(cur());navigator.clipboard.writeText(t).then(()=>alert('Resumen copiado'),()=>prompt('Copia el resumen:',t))},
+ cph(i){const t=wa(S.hist[i]);navigator.clipboard.writeText(t).then(()=>alert('Resumen copiado'),()=>prompt('Copia el resumen:',t))},
+ close(){if(!ed())return;const c=calc();if(!S.resp.trim())return alert('Falta el responsable de resguardar los $300');if(!c.ct)return alert('Captura las fichas finales');
+  if(!confirm('¿Cerrar la jugada y guardarla en el historial?'))return;
+  S.hist.push(cur());Object.assign(S,{players:[],outN:0,li:0,st:'idle',rem:L[0][0]*6e4,rf:null,rcA:false,chips:{},resp:''});T='hi';save();render()},
+ lock(){if(S.locked){const p=prompt('PIN para editar');if(p!==S.pin)return alert('PIN incorrecto');S.locked=false}else S.locked=true;save();render()},
+ pin(){if(!ed())return;const p=prompt('Nuevo PIN (4 dígitos)');if(/^\d{4}$/.test(p||'')){S.pin=p;save();alert('PIN cambiado')}},
+ hide(){S.hide=!S.hide;save();render()},
+ bk(){const t=JSON.stringify(S);navigator.clipboard.writeText(t).then(()=>alert('Respaldo copiado. Pégalo en WhatsApp o notas.'),()=>prompt('Copia el respaldo:',t))},
+ rs(){if(!ed())return;const t=prompt('Pega el respaldo');if(!t)return;try{S=Object.assign(D(),JSON.parse(t));save();render();alert('Restaurado')}catch(e){alert('Respaldo inválido')}}};
+
+// ===== Vistas =====
+const sum=()=>{const n=S.players.length,R=S.players.reduce((a,p)=>a+p.rb,0),act=S.players.filter(p=>!p.out).length;
+ return`<div class=card>Jugadores ${n} (activos ${act}) · Entradas ${n} · Rebuys ${R}<br>Total recaudado <b>${mx(300*(n+R))}</b> · Fichas en juego <b>${10000*(n+R)}</b></div>`};
+function vClk(){const l=L[S.li],t0=off(S.li),nx=L[S.li+1];
+ return`<div class=card><div style="text-align:center;opacity:.7">${l[4]?'DESCANSO':'Nivel '+(S.li<5?S.li+1:S.li)} · ${hh(t0)}–${hh(t0+l[0])}${S.st==='done'?' · FIN':''}</div>
+ <div class=big id=clk>${fmt(remMs())}</div>
+ ${l[4]?'<div style="font-size:9vw;text-align:center">☕ DESCANSO</div>':`<div style="font-size:8vw;text-align:center;font-weight:700">SB ${l[1]} · BB ${l[2]}<br>Ante ${l[3]}</div>`}
+ ${nx?`<div style="text-align:center;opacity:.7;margin-top:6px">Sigue: ${nx[4]?'DESCANSO':blk(nx)}</div>`:''}</div>
+ <div class=row>${S.st==='run'?'<button class=r onclick=A.pause()>⏸ Pausar</button>':`<button class=p onclick=A.start()>▶ ${S.st==='pause'?'Reanudar':'Iniciar'}</button>`}</div>
+ <div class=row><button onclick=A.go(-1)>⏮ Nivel</button><button onclick=A.go(1)>Nivel ⏭</button><button onclick=A.adj(-1)>−1 min</button><button onclick=A.adj(1)>+1 min</button></div>
+ <div class=card>Recompras: <b>${rcOpen()?'ABIERTAS':'CERRADAS'}</b> (cierran 11:00 pm del programa) <div class=row><button onclick=A.rfT()>Cambiar manualmente</button></div></div>${sum()}`}
+function vPl(){const ps=S.players.filter(p=>p.m===S.mesa),names=[...new Set(S.hist.flatMap(h=>h.rows.map(r=>r.n)))];
+ return`<div class=row><button class="${S.mesa===1?'p':''}" onclick=A.mesa(1)>Mesa 1</button><button class="${S.mesa===2?'p':''}" onclick=A.mesa(2)>Mesa 2</button></div>
+ <div class=row><input id=nm placeholder="Nombre del jugador" list=dl><button class=p style="flex:0" onclick=A.add()>＋</button></div>
+ <datalist id=dl>${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>`+
+ ps.map(p=>`<div class="card ${p.out?'out':''}"><b>${esc(p.n)}</b> ${p.out?'· salió #'+p.oo:''} · rebuys ${p.rb}/2
+ <div class=row>${p.out?`<button onclick=A.undo(${p.id})>↩ Deshacer</button>`:`<button onclick=A.rb(${p.id})>＋Rebuy</button><button class=r onclick=A.out(${p.id})>Salió</button>`}<button onclick=A.mv(${p.id})>↔ Mesa</button><button onclick=A.ren(${p.id})>✎</button><button onclick=A.del(${p.id})>🗑</button></div></div>`).join('')+sum()}
+function vCl(){if(S.players.length<2)return'<div class=card>Agrega jugadores primero.</div>';const c=calc();
+ return`<div class=card>Recaudado <b>${mx(c.tot)}</b> − $300 Gran Final = Pozo <b>${mx(c.pozo)}</b></div>
+ <div class=row><input placeholder="Responsable de los $300 (obligatorio)" value="${esc(S.resp)}" onchange="A.resp(this.value)"><select onchange="A.g(this.value)">${[10,50,100].map(g=>`<option value=${g} ${S.g==g?'selected':''}>Redondeo $${g}</option>`).join('')}</select></div>
+ <table><tr><th>Jugador<th>Fichas<th>Real<th>Sug.<th>Pts</tr>`+
+ c.rows.map((r,i)=>`<tr class="${r.p.out?'out':''}"><td>${i+1}. ${esc(r.p.n)}<td>${r.p.out?'0':`<input type=number inputmode=numeric style="width:90px;padding:4px" value="${S.chips[r.p.id]||''}" onchange="A.chip(${r.p.id},this.value)">`}<td>${mx(r.real)}<td><b>${mx(r.sug)}</b><td>${PTS[i]||''}</tr>`).join('')+
+ `<tr><th>Total<th>${c.ct}<th>${mx(c.rows.reduce((a,r)=>a+r.real,0))}<th>${mx(c.rows.reduce((a,r)=>a+r.sug,0))}<th></tr></table>
+ ${c.ct&&c.ct!==c.th?`<div class=card style="color:#ff8">⚠ Fichas capturadas ${c.ct} vs teóricas ${c.th} (dif ${c.ct-c.th}). Se reparte con lo capturado.</div>`:''}
+ <div class=row><button onclick=A.copy()>📋 Resumen WhatsApp</button><button class=p onclick=A.close()>Cerrar jugada</button></div>`}
+function vHi(){const a=acc();
+ return`<div class=card><b>Acumulado Top 5</b><table>${a.map((x,i)=>`<tr><td>${i+1}. ${esc(x[0])}<td>${x[1]} pts<td>${x[2]} jug.</tr>`).join('')||'<tr><td>Sin jugadas</tr>'}</table></div>`+
+ S.hist.map((h,i)=>`<div class=card>${h.d} · ${mx(h.tot)} · ${h.rows.length} jugadores<div class=row><button onclick=A.cph(${i})>📋 WhatsApp</button></div></div>`).reverse().join('')+
+ `<div class=card><b>Ajustes</b><div class=row><button onclick=A.hide()>${S.hide?'Mostrar':'Ocultar'} dinero (modo discreto)</button><button onclick=A.pin()>Cambiar PIN</button></div><div class=row><button onclick=A.bk()>Copiar respaldo</button><button onclick=A.rs()>Restaurar respaldo</button></div></div>`}
+function render(){const V={clk:vClk,pl:vPl,cl:vCl,hi:vHi};
+ $('#app').innerHTML=`<div class=tabs>${[['clk','⏱ Reloj'],['pl','👥 Jugadores'],['cl','💰 Cierre'],['hi','📈 Más']].map(t=>`<button class="${T===t[0]?'on':''}" onclick="A.tab('${t[0]}')">${t[1]}</button>`).join('')}<button style="flex:0" onclick=A.lock()>${S.locked?'🔒':'🔓'}</button></div>${S.locked?'<div class=card>🔒 SOLO LECTURA (toca el candado e ingresa el PIN para editar)</div>':''}`+V[T]()}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+render();wl();tick();
+</script></body></html>
